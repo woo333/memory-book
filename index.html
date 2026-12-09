@@ -24,6 +24,7 @@ textarea{line-height:32px;background-image:repeating-linear-gradient(#fff,#fff 3
 .err{color:#b42318}.muted{opacity:.65;font-size:.9rem}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .small{padding:4px 14px;border:1px solid var(--line);border-radius:999px;background:#fff;font:inherit;font-size:.9rem;cursor:pointer}
+.photo{display:block;width:100%;border-radius:10px;margin-top:12px}
 a.back{display:inline-block;margin-bottom:12px;color:var(--cover)}
 :focus-visible{outline:3px solid var(--brass);outline-offset:2px}
 </style>
@@ -45,6 +46,16 @@ const CONFIG = {
 
 const sb = supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey);
 const app = document.getElementById("app");
+const BUCKET = "memory-photos";
+const photo = m => m.image_path ? h("img", { class: "photo", loading: "lazy", alt: "صورة من " + m.name, src: sb.storage.from(BUCKET).getPublicUrl(m.image_path).data.publicUrl }) : null;
+async function compress(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error("fail")), "image/jpeg", 0.82));
+}
 const LABELS = { pending: "قيد المراجعة", approved: "منشورة", rejected: "مرفوضة", hidden: "مخفية" };
 
 // بناء عناصر الصفحة بـ textContent فقط، فلا يوجد XSS
@@ -79,12 +90,25 @@ function write() {
     h("h1", {}, "رسالة إلى " + CONFIG.ownerName),
     h("input", { name: "name", placeholder: "اسمك", required: "", minlength: "2", maxlength: "60" }),
     h("input", { name: "university", placeholder: "الجامعة (اختياري)", maxlength: "80" }),
+    h("label", { class: "muted", for: "photo" }, "أضف صورة (اختياري)"),
+    h("input", { id: "photo", name: "photo", type: "file", accept: "image/*" }),
     h("textarea", { name: "message", placeholder: "اكتب ذكراك هنا", rows: "7", required: "", minlength: "5", maxlength: "1500" }),
     err, btn);
   f.addEventListener("submit", async e => {
     e.preventDefault(); btn.disabled = true; err.textContent = "";
     const d = Object.fromEntries(new FormData(f));
-    const { error } = await sb.from("memories").insert({ name: d.name.trim(), university: d.university.trim() || null, message: d.message.trim(), status: "pending" });
+    let image_path = null;
+    const file = f.elements.photo.files[0];
+    if (file) {
+      try {
+        if (!file.type.startsWith("image/") || file.size > 20 * 1024 * 1024) throw new Error("bad file");
+        const blob = await compress(file);
+        image_path = crypto.randomUUID() + ".jpg";
+        const up = await sb.storage.from(BUCKET).upload(image_path, blob, { contentType: "image/jpeg" });
+        if (up.error) throw up.error;
+      } catch (_) { err.textContent = "تعذّر رفع الصورة. جرّب صورة JPG أو PNG أخرى."; btn.disabled = false; return; }
+    }
+    const { error } = await sb.from("memories").insert({ name: d.name.trim(), university: d.university.trim() || null, message: d.message.trim(), image_path, status: "pending" });
     if (error) { err.textContent = "تعذّر الإرسال، حاول مرة أخرى."; btn.disabled = false; }
     else location.hash = "#/success";
   });
@@ -102,7 +126,7 @@ async function book() {
   const { data, error } = await sb.from("memories").select("*").eq("status", "approved").order("created_at", { ascending: false });
   const list = error ? [h("p", { class: "err" }, "تعذّر تحميل الدفتر.")]
     : data.length ? data.map(m => h("article", { class: "card" },
-        h("p", { class: "msg" }, m.message),
+        h("p", { class: "msg" }, m.message), photo(m),
         h("p", {}, h("strong", {}, m.name + (m.university ? " — " + m.university : ""))))) 
     : [h("p", {}, "لا توجد رسائل منشورة بعد.")];
   show(h("a", { class: "back", href: "#/" }, "الرئيسية"), h("h1", {}, "الدفتر"), ...list);
@@ -113,11 +137,12 @@ async function admin() {
   if (!session) return adminLogin();
   show(h("p", {}, "جارٍ التحميل"));
   const { data, error } = await sb.from("memories").select("*").order("created_at", { ascending: false });
-  if (error) return show(h("p", { class: "err" }, "تعذّر التحميل. تأكد أن بريدك هو نفسه في schema.sql."));
+  if (error) return show(h("p", { class: "err" }, "تعذّر التحميل. تأكد أن بريدك هو نفسه في schema.sql."), h("p", { class: "muted", dir: "ltr" }, "Error: " + (error.message || error.code || "unknown") + " | user: " + session.user.email), h("button", { class: "btn dark", onclick: async () => { await sb.auth.signOut(); admin(); } }, "تسجيل الخروج"));
   let filter = "all", q = "";
   const box = h("div");
-  const act = async (id, status) => {
+  const act = async (id, status, path) => {
     if (!status && !confirm("حذف هذه الرسالة نهائيًا؟")) return;
+    if (!status && path) await sb.storage.from(BUCKET).remove([path]);
     const r = status ? sb.from("memories").update({ status }).eq("id", id) : sb.from("memories").delete().eq("id", id);
     const { error } = await r;
     if (error) return alert("فشلت العملية");
@@ -128,12 +153,12 @@ async function admin() {
     box.replaceChildren(...shown.map(m => h("article", { class: "card" },
       h("strong", {}, m.name + (m.university ? " — " + m.university : "")),
       h("span", { class: "muted" }, "  (" + LABELS[m.status] + ")"),
-      h("p", { style: "white-space:pre-wrap" }, m.message),
+      h("p", { style: "white-space:pre-wrap" }, m.message), photo(m),
       h("div", { class: "row" },
         h("button", { class: "small", onclick: () => act(m.id, "approved") }, "موافقة"),
         h("button", { class: "small", onclick: () => act(m.id, "rejected") }, "رفض"),
         h("button", { class: "small", onclick: () => act(m.id, "hidden") }, "إخفاء"),
-        h("button", { class: "small err", onclick: () => act(m.id) }, "حذف")))));
+        h("button", { class: "small err", onclick: () => act(m.id, undefined, m.image_path) }, "حذف")))));
   };
   const sel = h("select", { onchange: e => { filter = e.target.value; draw(); } },
     h("option", { value: "all" }, "الكل"), ...Object.entries(LABELS).map(([k, v]) => h("option", { value: k }, v)));
