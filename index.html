@@ -38,7 +38,7 @@ const CONFIG = {
   supabaseUrl: "https://ugzpufkqouvundizmidp.supabase.co",
   supabaseAnonKey: "sb_publishable_ZilZujKOWNdnkQmEqOPp6w_PfiISAZh",   // مفتاح anon (العام) وليس service_role
   ownerName: "وحيد عبد القوي",
-  ownerRole: "مسؤول تفعيل المتطوعين",
+  ownerRole: "مسؤول تفعيل المتطوعين بنوادي صناع الحياة بالجامعات المصرية",
   title: "دفتر الذكريات",
   intro: "اكتب كلمة أو ذكرى تبقى في الدفتر."
 };
@@ -89,7 +89,6 @@ function write() {
     h("a", { class: "back", href: "#/" }, "الرئيسية"),
     h("h1", {}, "رسالة إلى " + CONFIG.ownerName),
     h("input", { name: "name", placeholder: "اسمك", required: "", minlength: "2", maxlength: "60" }),
-    h("input", { name: "university", placeholder: "الجامعة (اختياري)", maxlength: "80" }),
     h("label", { class: "muted", for: "photo" }, "أضف صورة (اختياري)"),
     h("input", { id: "photo", name: "photo", type: "file", accept: "image/*" }),
     h("textarea", { name: "message", placeholder: "اكتب ذكراك هنا", rows: "7", required: "", minlength: "5", maxlength: "1500" }),
@@ -108,7 +107,7 @@ function write() {
         if (up.error) throw up.error;
       } catch (_) { err.textContent = "تعذّر رفع الصورة. جرّب صورة JPG أو PNG أخرى."; btn.disabled = false; return; }
     }
-    const { error } = await sb.from("memories").insert({ name: d.name.trim(), university: d.university.trim() || null, message: d.message.trim(), image_path, status: "pending" });
+    const { error } = await sb.from("memories").insert({ name: d.name.trim(), message: d.message.trim(), image_path, status: "pending" });
     if (error) { err.textContent = "تعذّر الإرسال، حاول مرة أخرى."; btn.disabled = false; }
     else location.hash = "#/success";
   });
@@ -127,7 +126,7 @@ async function book() {
   const list = error ? [h("p", { class: "err" }, "تعذّر تحميل الدفتر.")]
     : data.length ? data.map(m => h("article", { class: "card" },
         h("p", { class: "msg" }, m.message), photo(m),
-        h("p", {}, h("strong", {}, m.name + (m.university ? " — " + m.university : ""))))) 
+        h("p", {}, h("strong", {}, m.name)))) 
     : [h("p", {}, "لا توجد رسائل منشورة بعد.")];
   show(h("a", { class: "back", href: "#/" }, "الرئيسية"), h("h1", {}, "الدفتر"), ...list);
 }
@@ -149,9 +148,9 @@ async function admin() {
     admin();
   };
   const draw = () => {
-    const shown = data.filter(m => (filter === "all" || m.status === filter) && (m.name + (m.university || "")).includes(q));
+    const shown = data.filter(m => (filter === "all" || m.status === filter) && m.name.includes(q));
     box.replaceChildren(...shown.map(m => h("article", { class: "card" },
-      h("strong", {}, m.name + (m.university ? " — " + m.university : "")),
+      h("strong", {}, m.name),
       h("span", { class: "muted" }, "  (" + LABELS[m.status] + ")"),
       h("p", { style: "white-space:pre-wrap" }, m.message), photo(m),
       h("div", { class: "row" },
@@ -164,7 +163,7 @@ async function admin() {
     h("option", { value: "all" }, "الكل"), ...Object.entries(LABELS).map(([k, v]) => h("option", { value: k }, v)));
   show(h("h1", {}, "لوحة التحكم"),
     h("p", {}, data.length + " رسالة — " + data.filter(m => m.status === "pending").length + " قيد المراجعة"),
-    h("input", { placeholder: "ابحث بالاسم أو الجامعة", oninput: e => { q = e.target.value; draw(); } }), sel, box,
+    h("input", { placeholder: "ابحث بالاسم", oninput: e => { q = e.target.value; draw(); } }), sel, box,
     h("button", { class: "btn dark", onclick: async () => { await sb.auth.signOut(); location.hash = "#/"; } }, "تسجيل الخروج"));
   draw();
 }
